@@ -153,5 +153,6 @@ class Database:
 
     def close(self):
         with self._guard, self.lock:
-            self.connection.close()
-            self._instances.pop(self.path, None)
+            if self._instances.get(self.path) is self:
+                self.connection.close()
+                self._instances.pop(self.path, None)
