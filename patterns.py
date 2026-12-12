@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
-from contextlib import contextmanager
+from contextlib import contextmanager, closing
 import sqlite3
 import logging
 import os
@@ -100,7 +100,7 @@ class Database:
         fd, name = tempfile.mkstemp(dir=self.path.parent, suffix='.sqlite3')
         os.close(fd)
         try:
-            with sqlite3.connect(name) as target:
+            with closing(sqlite3.connect(name)) as target:
                 self.connection.backup(target)
             os.replace(name, destination)
         finally:
@@ -110,14 +110,22 @@ class Database:
     def transaction(self, backup=True):
         with self.lock:
             # Preserve previous committed data before modifying it.
-            if backup: self._snapshot(self.backup_path)
+            staged = self.path.with_name('library.staged.sqlite3')
+            if backup: self._snapshot(staged)
             try:
                 self.connection.execute('BEGIN IMMEDIATE')
                 yield self.connection
                 self.connection.commit()
+                if backup:
+                    try: os.replace(staged, self.backup_path)
+                    except OSError: logging.exception('Could not rotate backup; previous backup retained')
             except BaseException:
                 self.connection.rollback()
                 raise
+            finally:
+                if backup:
+                    try: staged.unlink(missing_ok=True)
+                    except OSError: logging.exception('Could not clean staged backup')
 
     def query(self, sql, args=()):
         with self.lock:
@@ -131,7 +139,7 @@ class Database:
     def restore(self):
         with self.lock:
             if not self.backup_path.exists(): raise ValueError('No backup is available.')
-            with sqlite3.connect(self.backup_path.as_uri()+'?mode=ro', uri=True) as source:
+            with closing(sqlite3.connect(self.backup_path.as_uri()+'?mode=ro', uri=True)) as source:
                 if source.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
                     raise ValueError('The backup is damaged.')
                 if source.execute('PRAGMA user_version').fetchone()[0] != 1:
