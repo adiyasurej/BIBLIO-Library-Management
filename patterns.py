@@ -57,6 +57,7 @@ class EventBus:
 
 class NotificationObserver:
     def update(self, connection, event, message, key=None):
+        if event in ('catalogue', 'member'): return
         connection.execute('INSERT OR IGNORE INTO notifications(kind,message,event_key) VALUES(?,?,?)', (event,message,key))
 
 class AuditObserver:
